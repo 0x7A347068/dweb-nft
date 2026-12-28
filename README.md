@@ -10,6 +10,14 @@ Platform penyimpanan gambar **100% on-chain** berbasis **ERC-721 + SSTORE2 Chunk
 
 ---
 
+## Pratinjau Antarmuka
+
+| Galeri NFT On-Chain (SSTORE2 Parallel Reconstruction) | Studio Upload & Mint On-Chain (100% Lossless / WebP) |
+|---|---|
+| ![Galeri NFT On-Chain](docs/screenshots/gallery.png) | ![Studio Upload & Mint On-Chain](docs/screenshots/mint-studio.png) |
+
+---
+
 ## Fitur Utama
 
 - **100% On-Chain Binary Storage (SSTORE2 Chunked)**
@@ -54,17 +62,17 @@ Platform penyimpanan gambar **100% on-chain** berbasis **ERC-721 + SSTORE2 Chunk
 Frontend tidak memuat CDN eksternal dan menyertakan bundel lokal yang disalin langsung dari `node_modules/ethers`:
 
 - **File**: `frontend/vendor/ethers.umd.min.js`
-- **Versi exact**: `ethers@6.17.0`
+- **Paket terkunci**: `ethers@6.18.0` (di-pin eksak di `package.json` & dikunci deterministik di `package-lock.json`)
 - **Ukuran**: `526.551 byte`
 - **SHA-256**: `532950515FD29AE9F7A21CEB2B68100815024D7944C3D5A92246D5B900BD703B`
 
-Untuk menyalin ulang dan memverifikasi checksum setelah `npm install`:
+Untuk menyalin ulang dan memverifikasi checksum setelah `npm ci`:
 
 ```bash
 npm run sync:vendor
 ```
 
-File ini ditandai `linguist-vendored` pada `.gitattributes` agar statistik bahasa GitHub tetap akurat.
+CI GitHub Actions juga memverifikasi kesamaan byte-for-byte antara `node_modules/ethers/dist/ethers.umd.min.js` dan `frontend/vendor/ethers.umd.min.js` pada setiap push dan pull request. File ini ditandai `linguist-vendored` pada `.gitattributes` agar statistik bahasa GitHub tetap akurat.
 
 ---
 
@@ -80,13 +88,16 @@ dweb-nft/
 │   └── 01_deploy.ts              # Deploy + mint Genesis PNG #1 + tulis frontend/config.json
 ├── deployments/mainnet/
 │   └── OnChainNFTVault.json      # Record deployment mainnet (alamat, txHash, block, codeHash)
+├── docs/screenshots/
+│   ├── gallery.png               # Pratinjau UI Galeri NFT On-Chain
+│   └── mint-studio.png           # Pratinjau UI Studio Upload & Mint On-Chain
 ├── frontend/
 │   ├── index.html                # UI Galeri, Upload Studio, Modal Detail & Wallet
 │   ├── styles.css                # Tema monochrome dark-mode
 │   ├── app.js                    # Logika SSTORE2 getCode, Web3 Keystore v3, MIME whitelist
 │   ├── config.example.json       # Template konfigurasi publik (tanpa IP internal)
 │   ├── config.json               # Konfigurasi lokal/server (DI-GITIGNORE)
-│   └── vendor/ethers.umd.min.js  # Bundel lokal ethers@6.17.0 (tanpa CDN)
+│   └── vendor/ethers.umd.min.js  # Bundel lokal ethers@6.18.0 (tanpa CDN)
 ├── nginx/
 │   └── dweb-nft.conf.example     # Template reverse proxy Nginx + CSP + rate limit + HTTPS
 ├── scripts/
@@ -95,7 +106,8 @@ dweb-nft/
 │   └── OnChainNFTVault.test.ts   # Pengujian unit, whitelist MIME & benchmark gas 60 KB / 70 KB
 ├── cmu.config.ts                 # Konfigurasi compiler (paris + viaIR + optimizer)
 ├── .env.example                  # Template variabel lingkungan (tanpa kunci asli)
-└── package.json
+├── package.json
+└── package-lock.json             # Lockfile deterministik untuk npm ci & verifikasi vendor
 ```
 
 ---
@@ -112,8 +124,8 @@ dweb-nft/
 ## Quick Start
 
 ```bash
-# 1. Install dependencies & verifikasi vendor ethers.js
-npm install
+# 1. Install dependencies secara deterministik & verifikasi vendor ethers.js
+npm ci
 npm run sync:vendor
 
 # 2. Siapkan file konfigurasi lokal (jangan commit keduanya)
