@@ -19,7 +19,7 @@ interface IERC721Receiver {
 contract OnChainNFTVault is IERC165 {
     uint256 public constant MAX_CHUNK_BYTES = 16384;
     uint256 public constant MAX_CHUNKS_PER_TOKEN = 512;
-    uint256 public constant MAX_TOKENURI_INLINE_BYTES = 204800;
+    uint256 public constant MAX_TOKENURI_INLINE_BYTES = 65536;
     uint256 public constant MAX_SHORT_TEXT = 160;
     uint256 public constant MAX_DESC_TEXT = 1000;
 
@@ -374,7 +374,7 @@ contract OnChainNFTVault is IERC165 {
         bool inlineImage = m.finalized && m.totalBytes <= MAX_TOKENURI_INLINE_BYTES;
         string memory json = _buildMetadataJson(m, inlineImage, _tokenId);
 
-        return string(abi.encodePacked("data:application/json;base64,", _base64Encode(bytes(json))));
+        return string(abi.encodePacked("data:application/json;utf8,", json));
     }
 
     // =========================================================================
@@ -387,8 +387,7 @@ contract OnChainNFTVault is IERC165 {
         require(bytes(_input.description).length <= MAX_DESC_TEXT, "Description too long");
         require(bytes(_input.collection).length <= MAX_SHORT_TEXT, "Collection too long");
 
-        uint256 mimeLen = bytes(_input.mimeType).length;
-        require(mimeLen > 0 && mimeLen <= 64, "Invalid mime type");
+        require(_isAllowedMimeType(_input.mimeType), "Unsupported MIME type");
 
         require(
             _input.expectedChunks >= 1 && _input.expectedChunks <= MAX_CHUNKS_PER_TOKEN,
@@ -399,6 +398,16 @@ contract OnChainNFTVault is IERC165 {
         if (_input.expectedChunks == 1 && _input.totalBytes > 0) {
             require(_firstLen == _input.totalBytes, "Single chunk size mismatch");
         }
+    }
+
+    function _isAllowedMimeType(string calldata _mime) internal pure returns (bool) {
+        bytes32 h = keccak256(bytes(_mime));
+        return
+            h == keccak256("image/png") ||
+            h == keccak256("image/jpeg") ||
+            h == keccak256("image/webp") ||
+            h == keccak256("image/gif") ||
+            h == keccak256("image/avif");
     }
 
     function _isApprovedOrOwner(address spender, uint256 tokenId) internal view returns (bool) {
@@ -520,16 +529,42 @@ contract OnChainNFTVault is IERC165 {
             );
         }
 
+        string memory placeholderB64 = _base64Encode(bytes(_buildPlaceholderSvg(m, tokenId)));
         return string(
             abi.encodePacked(
                 header,
-                ',"storage":"SSTORE2-chunked-on-chain","chunkCount":',
+                ',"image":"data:image/svg+xml;base64,',
+                placeholderB64,
+                '","storage":"SSTORE2-chunked-on-chain","chunkCount":',
                 _uintToString(m.uploadedChunks),
                 ',"totalBytes":',
                 _uintToString(m.totalBytes),
                 ',"contentHash":"',
                 _bytes32ToHex(m.contentHash),
                 '"}'
+            )
+        );
+    }
+
+    function _buildPlaceholderSvg(
+        TokenMeta storage m,
+        uint256 tokenId
+    ) internal view returns (string memory) {
+        string memory statusText = m.finalized ? "Open in dweb-nft Vault" : "Upload In Progress";
+        return string(
+            abi.encodePacked(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">',
+                '<rect width="600" height="600" fill="#0b0b0e"/>',
+                '<rect x="36" y="36" width="528" height="528" rx="28" fill="#141418" stroke="#3a3a45" stroke-width="2"/>',
+                '<text x="300" y="250" text-anchor="middle" fill="#f5f5f7" font-family="monospace" font-size="30" font-weight="700">COINTMU VAULT #',
+                _uintToString(tokenId),
+                '</text><text x="300" y="310" text-anchor="middle" fill="#a1a1aa" font-family="monospace" font-size="18">',
+                _uintToString(m.totalBytes),
+                " bytes | ",
+                _uintToString(m.uploadedChunks),
+                ' chunks</text><text x="300" y="360" text-anchor="middle" fill="#71717a" font-family="monospace" font-size="16">',
+                statusText,
+                "</text></svg>"
             )
         );
     }
@@ -607,27 +642,47 @@ contract OnChainNFTVault is IERC165 {
     }
 
     function _base64Encode(bytes memory data) internal pure returns (string memory) {
-        if (data.length == 0) return "";
-        bytes memory table = bytes(_BASE64_TABLE);
-        uint256 encodedLen = 4 * ((data.length + 2) / 3);
-        bytes memory result = new bytes(encodedLen);
+        uint256 len = data.length;
+        if (len == 0) return "";
+        string memory table = _BASE64_TABLE;
+        uint256 encodedLen = 4 * ((len + 2) / 3);
+        string memory result = new string(encodedLen);
 
-        uint256 i = 0;
-        uint256 j = 0;
-        while (i < data.length) {
-            uint256 a = uint8(data[i]);
-            uint256 b = (i + 1 < data.length) ? uint8(data[i + 1]) : 0;
-            uint256 c = (i + 2 < data.length) ? uint8(data[i + 2]) : 0;
+        assembly {
+            let tablePtr := add(table, 1)
+            let resultPtr := add(result, 32)
+            let dataPtr := data
+            let fullLen := mul(div(len, 3), 3)
+            let endFull := add(data, fullLen)
 
-            uint256 triple = (a << 16) | (b << 8) | c;
-            result[j] = table[(triple >> 18) & 0x3f];
-            result[j + 1] = table[(triple >> 12) & 0x3f];
-            result[j + 2] = (i + 1 < data.length) ? table[(triple >> 6) & 0x3f] : bytes1("=");
-            result[j + 3] = (i + 2 < data.length) ? table[triple & 0x3f] : bytes1("=");
+            for {} lt(dataPtr, endFull) {} {
+                dataPtr := add(dataPtr, 3)
+                let input := mload(dataPtr)
 
-            i += 3;
-            j += 4;
+                mstore8(resultPtr, mload(add(tablePtr, and(shr(18, input), 0x3F))))
+                mstore8(add(resultPtr, 1), mload(add(tablePtr, and(shr(12, input), 0x3F))))
+                mstore8(add(resultPtr, 2), mload(add(tablePtr, and(shr(6, input), 0x3F))))
+                mstore8(add(resultPtr, 3), mload(add(tablePtr, and(input, 0x3F))))
+                resultPtr := add(resultPtr, 4)
+            }
+
+            switch sub(len, fullLen)
+            case 1 {
+                let input := shl(16, byte(0, mload(add(dataPtr, 32))))
+                mstore8(resultPtr, mload(add(tablePtr, and(shr(18, input), 0x3F))))
+                mstore8(add(resultPtr, 1), mload(add(tablePtr, and(shr(12, input), 0x3F))))
+                mstore8(add(resultPtr, 2), 0x3d)
+                mstore8(add(resultPtr, 3), 0x3d)
+            }
+            case 2 {
+                let w := mload(add(dataPtr, 32))
+                let input := or(shl(16, byte(0, w)), shl(8, byte(1, w)))
+                mstore8(resultPtr, mload(add(tablePtr, and(shr(18, input), 0x3F))))
+                mstore8(add(resultPtr, 1), mload(add(tablePtr, and(shr(12, input), 0x3F))))
+                mstore8(add(resultPtr, 2), mload(add(tablePtr, and(shr(6, input), 0x3F))))
+                mstore8(add(resultPtr, 3), 0x3d)
+            }
         }
-        return string(result);
+        return result;
     }
 }

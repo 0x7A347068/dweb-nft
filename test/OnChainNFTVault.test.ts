@@ -44,10 +44,32 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
     expect(await vault.supportsInterface("0xffffffff")).to.equal(false);
   });
 
-  it("should mint single-chunk SVG NFT, reconstruct identically, and return valid inline tokenURI", async function () {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#111"/></svg>';
-    const bytes = Buffer.from(svg, "utf8");
+  it("should mint single-chunk PNG NFT, reject SVG MIME type, and return valid utf8 inline tokenURI", async function () {
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const bytes = Buffer.from(pngBase64, "base64");
     const hash = ethers.keccak256(bytes);
+
+    let svgRejected = false;
+    try {
+      await vault.mintWithFirstChunk.staticCall(
+        {
+          name: "Blocked SVG",
+          description: "XSS prevention test",
+          collection: "Security",
+          mimeType: "image/svg+xml",
+          width: 64,
+          height: 64,
+          totalBytes: 10,
+          expectedChunks: 1,
+          contentHash: ethers.keccak256(Buffer.from("<svg></svg>", "utf8"))
+        },
+        Buffer.from("<svg></svg>", "utf8")
+      );
+    } catch (err: any) {
+      svgRejected = String(err?.reason || err?.message || "").includes("Unsupported MIME type");
+    }
+    expect(svgRejected).to.equal(true);
 
     await (
       await vault.mintWithFirstChunk(
@@ -55,9 +77,9 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
           name: 'Pixel "Test" #1',
           description: "Line1\nLine2\\end",
           collection: "Genesis",
-          mimeType: "image/svg+xml",
-          width: 64,
-          height: 64,
+          mimeType: "image/png",
+          width: 1,
+          height: 1,
           totalBytes: bytes.length,
           expectedChunks: 1,
           contentHash: hash
@@ -83,14 +105,92 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
     expect(ethers.keccak256(rawBytes)).to.equal(hash);
 
     const uri: string = await vault.tokenURI(1);
-    expect(uri.startsWith("data:application/json;base64,")).to.equal(true);
-    const jsonStr = Buffer.from(uri.replace("data:application/json;base64,", ""), "base64").toString("utf8");
-    const parsed = JSON.parse(jsonStr);
+    expect(uri.startsWith("data:application/json;utf8,")).to.equal(true);
+    const parsed = JSON.parse(uri.slice("data:application/json;utf8,".length));
     expect(parsed.name).to.equal('Pixel "Test" #1');
     expect(parsed.description).to.equal("Line1\nLine2\\end");
-    expect(parsed.image.startsWith("data:image/svg+xml;base64,")).to.equal(true);
-    const decodedSvg = Buffer.from(parsed.image.replace("data:image/svg+xml;base64,", ""), "base64").toString("utf8");
-    expect(decodedSvg).to.equal(svg);
+    expect(parsed.image.startsWith("data:image/png;base64,")).to.equal(true);
+    const decodedPng = Buffer.from(parsed.image.replace("data:image/png;base64,", ""), "base64");
+    expect(decodedPng.equals(bytes)).to.equal(true);
+  });
+
+  it("should inline 60 KB PNG within gas budget and emit SVG placeholder above 64 KB", async function () {
+    const chunkSize = 16384;
+    const len60 = 60 * 1024;
+    const payload60 = ethers.randomBytes(len60);
+    const hash60 = ethers.keccak256(payload60);
+
+    await (
+      await vault.mintWithFirstChunk(
+        {
+          name: "Boundary 60KB",
+          description: "Gas benchmark near 64KB cap",
+          collection: "Bench",
+          mimeType: "image/png",
+          width: 512,
+          height: 512,
+          totalBytes: len60,
+          expectedChunks: 4,
+          contentHash: hash60
+        },
+        payload60.slice(0, chunkSize)
+      )
+    ).wait();
+    for (let i = 1; i < 4; i++) {
+      const part = payload60.slice(i * chunkSize, Math.min(len60, (i + 1) * chunkSize));
+      await (await vault.appendChunk(1, i, part, { gasLimit: 5000000 })).wait();
+    }
+
+    const gas60 = await vault.tokenURI.estimateGas(1);
+    console.log(`    [bench] tokenURI(60KB PNG) gas = ${gas60.toString()}`);
+    expect(gas60).to.be.lessThan(30000000n);
+
+    const uri60: string = await vault.tokenURI(1);
+    expect(uri60.startsWith("data:application/json;utf8,")).to.equal(true);
+    const parsed60 = JSON.parse(uri60.slice("data:application/json;utf8,".length));
+    expect(parsed60.image.startsWith("data:image/png;base64,")).to.equal(true);
+    const decoded60 = Buffer.from(parsed60.image.replace("data:image/png;base64,", ""), "base64");
+    expect(decoded60.length).to.equal(len60);
+    expect(ethers.keccak256(decoded60)).to.equal(hash60);
+
+    // 70 KB (> 64 KB cap) should return compact inline SVG placeholder
+    const len70 = 70 * 1024;
+    const payload70 = ethers.randomBytes(len70);
+    const hash70 = ethers.keccak256(payload70);
+
+    await (
+      await vault.mintWithFirstChunk(
+        {
+          name: "Large 70KB",
+          description: "Above 64KB inline cap",
+          collection: "Bench",
+          mimeType: "image/jpeg",
+          width: 1024,
+          height: 1024,
+          totalBytes: len70,
+          expectedChunks: 5,
+          contentHash: hash70
+        },
+        payload70.slice(0, chunkSize)
+      )
+    ).wait();
+    for (let i = 1; i < 5; i++) {
+      const part = payload70.slice(i * chunkSize, Math.min(len70, (i + 1) * chunkSize));
+      await (await vault.appendChunk(2, i, part, { gasLimit: 5000000 })).wait();
+    }
+
+    const gas70 = await vault.tokenURI.estimateGas(2);
+    console.log(`    [bench] tokenURI(70KB placeholder) gas = ${gas70.toString()}`);
+    expect(gas70).to.be.lessThan(2000000n);
+
+    const uri70: string = await vault.tokenURI(2);
+    const parsed70 = JSON.parse(uri70.slice("data:application/json;utf8,".length));
+    expect(parsed70.image.startsWith("data:image/svg+xml;base64,")).to.equal(true);
+    const svg70 = Buffer.from(parsed70.image.replace("data:image/svg+xml;base64,", ""), "base64").toString("utf8");
+    expect(svg70).to.include("COINTMU VAULT #2");
+    expect(svg70).to.include("Open in dweb-nft Vault");
+    expect(parsed70.contentHash).to.equal(hash70);
+    expect(parsed70.totalBytes).to.equal(len70);
   });
 
   it("should support multi-chunk upload (40 KB across 3 chunks) and enforce ordering & ownership", async function () {

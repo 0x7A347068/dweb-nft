@@ -2,29 +2,9 @@ import { ethers } from 'ethers';
 import fs from 'fs';
 import path from 'path';
 
-const GENESIS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b0b0e"/>
-      <stop offset="100%" stop-color="#19191f"/>
-    </linearGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f5f5f7"/>
-      <stop offset="100%" stop-color="#52525b"/>
-    </linearGradient>
-  </defs>
-  <rect width="800" height="800" fill="url(#bg)"/>
-  <g stroke="#27272f" stroke-width="1" opacity="0.55">
-    <path d="M0 160H800M0 320H800M0 480H800M0 640H800"/>
-    <path d="M160 0V800M320 0V800M480 0V800M640 0V800"/>
-  </g>
-  <rect x="72" y="72" width="656" height="656" rx="44" fill="none" stroke="url(#ring)" stroke-width="2" opacity="0.8"/>
-  <polygon points="400,210 555,300 555,480 400,570 245,480 245,300" fill="#121216" stroke="#f5f5f7" stroke-width="2.5"/>
-  <polygon points="400,275 495,330 495,445 400,500 305,445 305,330" fill="none" stroke="#71717a" stroke-width="1.5"/>
-  <circle cx="400" cy="390" r="34" fill="#f5f5f7"/>
-  <text x="400" y="646" text-anchor="middle" fill="#f5f5f7" font-family="ui-monospace, Menlo, monospace" font-size="28" font-weight="700" letter-spacing="6">COINTMU VAULT #1</text>
-  <text x="400" y="684" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="16" letter-spacing="3">100% ON-CHAIN · SSTORE2 · CHAIN 1912</text>
-</svg>`;
+// Lossless 64x64 monochrome PNG emblem (safe raster format, zero SVG XSS surface)
+const GENESIS_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABJElEQVR42u3aywrDIBAF0OwD/YSs+oPZ9r9DtxUEEU0mo2R83F6YrCrpPURbH1m27T11Le5a15e+RmtPwFCA4/hOURJg/CdAAAEEEEAAAQQMBgjlPnt2sr7vH1fP3jMJafgEfHpf83WhOH2RYQhAHDp0JKWhPyCJ69vrDZ0BedDQXmnoCTiNGLfXGLoBrsIl7W8NfQBCrLy9bOgAqAhUBLYFVHcJZZezBQjp5b0Q5aC3BRSl1xsaASrSKw0tAHK/LwXkUw9bwO2orQDEtzVfD8TfdDVfF6r6tk+uB+buQgiDGOFnFOGPDGEqgTCZQ5hOIyxoEJaUCIt6hG0VhI0thK1FhM3d2DDx+YBFtTsf4BETAQQQQAABBBQD5n7tkm/uEvCHgB//G9DTzqAhUQAAAABJRU5ErkJggg==';
 
 async function main() {
   const rpcUrl = process.env.CMU_RPC_URL;
@@ -72,26 +52,26 @@ async function main() {
   const receipt = deployTx ? await deployTx.wait() : null;
   console.log('OnChainNFTVault berhasil di-deploy ke:', address);
 
-  // Mint starter NFT #1 using SSTORE2 so gallery immediately shows a verified on-chain image
+  // Mint starter raster PNG NFT #1 using SSTORE2 so gallery immediately shows a verified on-chain image
   const vault = new ethers.Contract(address, artifact.abi, wallet);
-  const svgBytes = Buffer.from(GENESIS_SVG, 'utf8');
-  const contentHash = ethers.keccak256(svgBytes);
+  const pngBytes = Buffer.from(GENESIS_PNG_BASE64, 'base64');
+  const contentHash = ethers.keccak256(pngBytes);
 
-  console.log(`Minting starter NFT #1 (${svgBytes.length} bytes, hash ${contentHash})...`);
+  console.log(`Minting starter NFT #1 (${pngBytes.length} bytes, hash ${contentHash})...`);
   const mintTx = await vault.mintWithFirstChunk(
     {
       name: 'CointMU Genesis Vault #1',
       description:
         'NFT perdana yang 100% byte gambarnya disimpan langsung di private blockchain CointMU (Chain ID 1912) menggunakan SSTORE2 chunked storage.',
       collection: 'Genesis',
-      mimeType: 'image/svg+xml',
-      width: 800,
-      height: 800,
-      totalBytes: svgBytes.length,
+      mimeType: 'image/png',
+      width: 64,
+      height: 64,
+      totalBytes: pngBytes.length,
       expectedChunks: 1,
       contentHash
     },
-    svgBytes
+    pngBytes
   );
   const mintReceipt = await mintTx.wait();
   console.log(`  -> Token #1 berhasil di-mint (tx ${mintTx.hash}, block ${mintReceipt?.blockNumber}, gas ${mintReceipt?.gasUsed})`);
@@ -105,11 +85,10 @@ async function main() {
     chainId: resolvedChainId,
     symbol: 'CMU',
     rpcProxyPath: '/rpc',
-    directRpcUrl: 'http://<IP-SERVER-LAN>:8585',
-    upstreamRpcUrl: 'http://<UPSTREAM_RPC_URL>',
+    directRpcUrl: process.env.PUBLIC_RPC_URL || '',
     chunkSizeBytes: 16384,
     maxChunksPerToken: 512,
-    maxTokenUriInlineBytes: 204800,
+    maxTokenUriInlineBytes: 65536,
     contractAddress: address,
     deployer: wallet.address,
     txHash: deployTx?.hash ?? '',
