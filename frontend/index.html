@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CointMU NFT Vault — 100% On-Chain Image Storage</title>
+  <link rel="stylesheet" href="./styles.css?v=1" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimalist Monochrome Topbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="window-dots" aria-hidden="true">
+          <span class="wdot"></span>
+          <span class="wdot"></span>
+          <span class="wdot"></span>
+        </div>
+        <div class="brand-wrap">
+          <span class="brand-name" id="app-title">CointMU NFT Vault</span>
+          <span class="chain-status">
+            <span class="status-dot" id="net-dot"></span>
+            <span id="net-label">Menghubungkan Chain 1912...</span>
+          </span>
+        </div>
+      </div>
+
+      <nav class="view-tabs" aria-label="Navigasi utama">
+        <button class="tab-btn active" data-view="gallery" type="button">Galeri NFT</button>
+        <button class="tab-btn" data-view="mint" type="button">Upload &amp; Mint On-Chain</button>
+      </nav>
+
+      <div class="topbar-right">
+        <button class="icon-pill" id="btn-refresh" type="button" title="Muat ulang data dari blockchain">Sync</button>
+        <button class="wallet-pill" id="btn-wallet" type="button">Hubungkan Wallet</button>
+      </div>
+    </header>
+
+    <!-- Wallet Status Strip -->
+    <div class="strip-bar" id="wallet-strip" hidden>
+      <div class="strip-left">
+        <span class="chip" id="wallet-provider-name">Wallet</span>
+        <code class="mono-chip" id="wallet-address">0x...</code>
+        <span class="chip" id="wallet-balance">0 CMU</span>
+        <span class="chip" id="wallet-chain-chip">Chain —</span>
+      </div>
+      <div class="strip-right">
+        <button class="btn btn-sm btn-outline" id="btn-switch-network" type="button" hidden>Pindah ke CointMU (1912)</button>
+        <button class="btn btn-sm btn-ghost" id="btn-rpc-guide" type="button">Info RPC</button>
+        <button class="btn btn-sm btn-ghost" id="btn-disconnect" type="button">Putuskan</button>
+      </div>
+    </div>
+
+    <div class="notice-bar" id="notice-bar" hidden>
+      <span id="notice-text"></span>
+      <button class="btn-tiny" id="btn-close-notice" type="button" aria-label="Tutup">×</button>
+    </div>
+
+    <!-- =========================================================
+         VIEW 1: ON-CHAIN NFT GALLERY
+         ========================================================= -->
+    <main class="view active" id="view-gallery">
+      <div class="stats-row">
+        <div class="stat-card">
+          <span class="stat-label">NFT Aktif (On-Chain)</span>
+          <strong class="stat-num" id="stat-total-nft">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Data Tersimpan</span>
+          <strong class="stat-num" id="stat-total-bytes">0 KB</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Chunk SSTORE2</span>
+          <strong class="stat-num" id="stat-total-chunks">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Kontrak Vault (Chain 1912)</span>
+          <div class="copy-row">
+            <code class="stat-addr" id="info-contract">—</code>
+            <button class="btn-tiny" id="btn-copy-contract" type="button">Salin</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Resume Banner (shown automatically if connected wallet has unfinished mints) -->
+      <section class="resume-banner" id="resume-banner" hidden>
+        <div>
+          <strong>Ada NFT yang upload chunk-nya belum selesai</strong>
+          <p class="helper-note" id="resume-banner-text">Pilih ulang file gambar asli yang sama (diverifikasi hash keccak256) untuk melanjutkan dari chunk terakhir.</p>
+        </div>
+        <div class="resume-actions" id="resume-banner-list"></div>
+      </section>
+
+      <section class="pane">
+        <div class="gallery-toolbar">
+          <div class="segmented" id="gallery-filter-tabs">
+            <button class="seg-btn active" data-filter="all" type="button">Semua</button>
+            <button class="seg-btn" data-filter="mine" type="button">Milik Saya</button>
+            <button class="seg-btn" data-filter="pending" type="button">Belum Selesai</button>
+          </div>
+
+          <input
+            id="gallery-search"
+            class="input input-search"
+            type="search"
+            placeholder="Cari nama NFT, koleksi, atau ID..."
+            aria-label="Cari NFT"
+          />
+
+          <button class="btn btn-sm btn-white" id="btn-goto-mint" type="button">+ Upload Gambar</button>
+        </div>
+
+        <div class="collection-chips" id="collection-chips"></div>
+
+        <div class="nft-grid" id="nft-grid">
+          <div class="empty-state">Memuat galeri dari blockchain CointMU...</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =========================================================
+         VIEW 2: UPLOAD & MINT STUDIO (SSTORE2 CHUNKED STORAGE)
+         ========================================================= -->
+    <main class="view" id="view-mint">
+      <div class="mint-layout">
+        <!-- Left Pane: Dropzone & Live Preview -->
+        <section class="pane pane-stack">
+          <div class="pane-head">
+            <div>
+              <h2 class="pane-title">1. Pilih Gambar</h2>
+              <div class="date-subtitle">Semua byte gambar disimpan langsung di smart contract SSTORE2 (tanpa IPFS / server file).</div>
+            </div>
+            <button class="btn btn-sm btn-ghost" id="btn-cancel-resume" type="button" hidden>Batal Resume</button>
+          </div>
+
+          <div class="resume-callout" id="mint-resume-callout" hidden>
+            <strong>Mode Lanjutkan Upload (Token #<span id="resume-token-id">—</span>)</strong>
+            <p class="helper-note">
+              Pilih ulang file asli dengan hash <code id="resume-expected-hash">—</code>.
+              Upload akan langsung lanjut dari chunk <strong id="resume-next-chunk">—</strong> / <strong id="resume-total-chunks">—</strong>.
+            </p>
+          </div>
+
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Pilih atau tarik gambar ke sini">
+            <input id="file-input" type="file" accept="image/*" hidden />
+            <div class="dropzone-empty" id="dropzone-empty">
+              <div class="drop-icon">+</div>
+              <strong>Tarik gambar ke sini atau klik untuk memilih</strong>
+              <span class="muted-sm">Mendukung PNG, JPG, JPEG, WebP, GIF, SVG, AVIF — hingga 8 MB (512 chunk × 16 KB)</span>
+            </div>
+            <div class="dropzone-preview" id="dropzone-preview" hidden>
+              <img id="preview-img" alt="Preview gambar" />
+              <div class="preview-overlay">
+                <span class="chip" id="preview-filename">file.png</span>
+                <button class="btn btn-sm btn-outline" id="btn-change-file" type="button">Ganti File</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Lossless vs Optional WebP Compression -->
+          <div class="sub-card">
+            <div class="sub-card-head">
+              <h3>Mode Penyimpanan Byte</h3>
+              <span class="chip chip-white" id="lossless-badge">100% Lossless</span>
+            </div>
+            <label class="checkbox-row">
+              <input id="toggle-compress-webp" type="checkbox" />
+              <span>Kompres ke WebP (opsional, untuk ukuran lebih kecil &amp; hemat gas)</span>
+            </label>
+            <div class="webp-controls" id="webp-controls" hidden>
+              <div class="slider-row">
+                <span class="muted-sm">Kualitas WebP</span>
+                <strong id="webp-quality-label">82%</strong>
+              </div>
+              <input id="webp-quality" type="range" min="35" max="95" value="82" />
+            </div>
+            <div class="file-specs" id="file-specs" hidden>
+              <div><span>MIME Type</span><code id="spec-mime">—</code></div>
+              <div><span>Resolusi</span><code id="spec-dims">—</code></div>
+              <div><span>Ukuran Exact</span><code id="spec-bytes">—</code></div>
+              <div><span>Chunk SSTORE2 (16 KB)</span><code id="spec-chunks">—</code></div>
+              <div><span>Estimasi Gas</span><code id="spec-gas">—</code></div>
+              <div><span>Estimasi Biaya CMU</span><code id="spec-cost">—</code></div>
+              <div class="spec-full"><span>Keccak-256 Hash</span><code id="spec-hash">—</code></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Pane: Metadata & Chunk Upload Progress -->
+        <section class="pane pane-stack">
+          <div class="pane-head">
+            <div>
+              <h2 class="pane-title">2. Metadata &amp; Mint On-Chain</h2>
+              <div class="date-subtitle">Setiap chunk 16 KB menjadi kontrak SSTORE2 immutable di CointMU Chain ID 1912.</div>
+            </div>
+          </div>
+
+          <form id="form-mint" class="mint-form">
+            <div class="field">
+              <label class="field-label" for="mint-name">Nama NFT *</label>
+              <input id="mint-name" class="input" type="text" maxlength="160" required placeholder="Mis. Cyberpunk Bayu #01" />
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="mint-collection">Koleksi</label>
+              <input id="mint-collection" class="input" type="text" maxlength="160" placeholder="Mis. Personal, Art, Foto" value="Personal" />
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="mint-desc">Deskripsi</label>
+              <textarea id="mint-desc" class="input" rows="4" maxlength="1000" placeholder="Cerita atau catatan tentang gambar NFT ini..."></textarea>
+            </div>
+
+            <div class="warning-inline" id="inline-uri-note" hidden>
+              Gambar &gt; 200 KB tetap disimpan <strong>100% on-chain</strong> dalam bentuk chunk SSTORE2 dan tampil penuh di Galeri ini.
+              Metadata <code>tokenURI()</code> ERC-721 mencatat daftar chunk, ukuran, &amp; hash <code>keccak256</code> (inline Base64 diaktifkan otomatis untuk file ≤ 200 KB).
+            </div>
+
+            <button class="btn btn-white btn-lg" id="btn-start-mint" type="submit" disabled>
+              Pilih Gambar Terlebih Dahulu
+            </button>
+          </form>
+
+          <!-- Live Multi-Step Chunk Progress Panel -->
+          <div class="progress-panel" id="mint-progress-panel" hidden>
+            <div class="progress-head">
+              <strong id="progress-title">Menyiapkan transaksi...</strong>
+              <span class="chip" id="progress-counter">0 / 0</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            </div>
+            <p class="helper-note" id="progress-status">Jangan tutup tab browser sampai semua chunk terkonfirmasi.</p>
+            <div class="chunk-log" id="chunk-log"></div>
+            <div class="progress-foot" id="progress-done-actions" hidden>
+              <button class="btn btn-sm btn-white" id="btn-view-minted" type="button">Lihat di Galeri</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       MODAL: NFT DETAIL, PROVENANCE, TRANSFER & BURN
+       ========================================================= -->
+  <div class="modal-backdrop" id="modal-detail" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <div class="modal-head">
+        <div>
+          <h3 id="detail-title">Detail NFT</h3>
+          <span class="muted-sm" id="detail-subtitle">Token #—</span>
+        </div>
+        <button class="btn-tiny modal-close" type="button" aria-label="Tutup">×</button>
+      </div>
+      <div class="modal-body detail-grid">
+        <div class="detail-media-col">
+          <div class="detail-img-frame" id="detail-img-frame">
+            <img id="detail-img" alt="Preview NFT on-chain" hidden />
+            <div class="detail-img-placeholder" id="detail-img-placeholder">Memuat byte dari blockchain...</div>
+          </div>
+          <div class="detail-media-actions">
+            <button class="btn btn-white btn-sm" id="btn-download-nft" type="button" disabled>Download File Asli</button>
+            <button class="btn btn-outline btn-sm" id="btn-view-tokenuri" type="button">Lihat tokenURI</button>
+            <button class="btn btn-outline btn-sm" id="btn-resume-from-detail" type="button" hidden>Lanjutkan Upload</button>
+          </div>
+        </div>
+
+        <div class="detail-info-col">
+          <div class="detail-badges">
+            <span class="chip" id="detail-collection">—</span>
+            <span class="chip" id="detail-status-badge">—</span>
+            <span class="chip" id="detail-verify-badge">Memverifikasi...</span>
+          </div>
+
+          <p class="detail-desc" id="detail-desc">—</p>
+
+          <div class="guide-list">
+            <div><span>Owner</span><code id="detail-owner">—</code></div>
+            <div><span>Creator</span><code id="detail-creator">—</code></div>
+            <div><span>MIME / Resolusi</span><code id="detail-mime-dims">—</code></div>
+            <div><span>Ukuran Exact</span><code id="detail-size">—</code></div>
+            <div><span>Chunk SSTORE2</span><code id="detail-chunks-count">—</code></div>
+            <div class="spec-full"><span>Keccak-256 Hash</span><code id="detail-hash">—</code></div>
+          </div>
+
+          <div>
+            <div class="sub-card-head" style="margin-bottom:6px">
+              <span class="field-label">Daftar Alamat Kontrak Chunk (SSTORE2)</span>
+              <span class="muted-sm" id="detail-ptr-count">0 kontrak</span>
+            </div>
+            <div class="ptr-list" id="detail-ptr-list"></div>
+          </div>
+
+          <!-- Owner Actions -->
+          <div class="owner-actions-box" id="detail-owner-box" hidden>
+            <form id="form-transfer" class="transfer-row">
+              <input id="transfer-to" class="input" type="text" placeholder="Alamat penerima 0x..." required />
+              <button class="btn btn-outline btn-sm" id="btn-transfer-nft" type="submit">Transfer</button>
+            </form>
+            <button class="btn btn-danger-ghost btn-sm" id="btn-burn-nft" type="button">Burn NFT</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: TOKEN URI VIEWER
+       ========================================================= -->
+  <div class="modal-backdrop" id="modal-tokenuri" hidden>
+    <div class="modal modal-md" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>On-Chain ERC-721 tokenURI()</h3>
+        <button class="btn-tiny modal-close" type="button" aria-label="Tutup">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="helper-note" id="tokenuri-note">Dibaca langsung dari smart contract CointMU (Base64 encoded JSON).</p>
+        <label class="field-label">JSON Metadata (Decoded)</label>
+        <pre class="code-box" id="tokenuri-json">Memuat...</pre>
+        <label class="field-label">Raw tokenURI Data URI</label>
+        <textarea class="input mono-area" id="tokenuri-raw" rows="4" readonly></textarea>
+        <div class="modal-foot">
+          <button class="btn btn-outline btn-sm" id="btn-copy-tokenuri" type="button">Salin Raw URI</button>
+          <button class="btn btn-white btn-sm modal-close" type="button">Tutup</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: CONNECT WALLET (LOCAL BROWSER WALLET + EXTENSION)
+       ========================================================= -->
+  <div class="modal-backdrop" id="modal-wallet" hidden>
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>Hubungkan Wallet CointMU</h3>
+        <button class="btn-tiny modal-close" type="button" aria-label="Tutup">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="segmented modal-tabs" id="wallet-mode-tabs">
+          <button class="seg-btn active" data-wtab="local" type="button">Wallet Lokal (Tanpa Ekstensi)</button>
+          <button class="seg-btn" data-wtab="ext" type="button">Ekstensi Browser</button>
+        </div>
+
+        <div id="wtab-local" class="wtab-panel">
+          <form id="form-local-unlock" class="wallet-box" hidden>
+            <div class="saved-wallet-info">
+              <span class="field-label">Wallet tersimpan di browser ini:</span>
+              <code id="saved-local-addr">0x...</code>
+            </div>
+            <label class="field-label" for="local-unlock-pass">Masukkan Password Wallet</label>
+            <input id="local-unlock-pass" class="input" type="password" placeholder="Password untuk membuka wallet" autocomplete="current-password" required />
+            <div class="modal-foot spread">
+              <button class="btn btn-sm btn-danger-ghost" id="btn-forget-local" type="button">Hapus Wallet Tersimpan</button>
+              <button class="btn btn-white" type="submit">Buka &amp; Hubungkan</button>
+            </div>
+          </form>
+
+          <form id="form-local-import" class="wallet-box">
+            <p class="helper-note">
+              Langsung tanda tangani transaksi upload &amp; mint di browser tanpa ekstensi. Kunci <strong>hanya diproses secara lokal</strong> dan tidak pernah dikirim ke server.
+            </p>
+            <label class="field-label" for="local-secret-input">Private Key (0x...) atau 12 Kata Mnemonic</label>
+            <textarea id="local-secret-input" class="input" rows="2" placeholder="Tempel Private Key (0x...) atau 12 kata rahasia wallet Anda" autocomplete="off" required></textarea>
+
+            <label class="checkbox-row">
+              <input id="local-remember-check" type="checkbox" checked />
+              <span>Simpan terenkripsi di browser ini (besok cukup masukkan password)</span>
+            </label>
+
+            <div id="local-pass-wrap">
+              <label class="field-label" for="local-set-pass">Buat Password Kunci Browser (min. 6 karakter)</label>
+              <input id="local-set-pass" class="input" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password" />
+            </div>
+
+            <div class="modal-foot">
+              <button class="btn btn-ghost modal-close" type="button">Batal</button>
+              <button class="btn btn-white" type="submit">Hubungkan Wallet Lokal</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="wtab-ext" class="wtab-panel" hidden>
+          <p class="helper-note" id="ext-detect-status">Memeriksa ekstensi wallet di browser...</p>
+          <button class="btn btn-white" id="btn-connect-ext" type="button">Hubungkan CointMU Extension / MetaMask</button>
+          <div class="guide-list">
+            <div><span>Network Name</span><code>CointMU Mainnet</code></div>
+            <div><span>RPC URL</span><code id="guide-rpc">http://10.64.24.115:8585</code></div>
+            <div><span>Chain ID</span><code>1912 (0x778)</code></div>
+            <div><span>Currency Symbol</span><code>CMU</code></div>
+          </div>
+          <p class="helper-note">
+            Mode <em>Link to Desktop App</em> di CointMU Extension hanya read-only. Alihkan ke <strong>Standalone Mode</strong> untuk upload &amp; mint.
+          </p>
+          <div class="modal-foot">
+            <button class="btn btn-ghost modal-close" type="button">Tutup</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="./vendor/ethers.umd.min.js"></script>
+  <script src="./app.js?v=1"></script>
+</body>
+</html>
