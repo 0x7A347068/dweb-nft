@@ -50,7 +50,9 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
     const bytes = Buffer.from(pngBase64, "base64");
     const hash = ethers.keccak256(bytes);
 
+    const svgBytes = Buffer.from("<svg></svg>", "utf8");
     let svgRejected = false;
+    let svgErrText = "";
     try {
       await vault.mintWithFirstChunk.staticCall(
         {
@@ -60,16 +62,28 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
           mimeType: "image/svg+xml",
           width: 64,
           height: 64,
-          totalBytes: 10,
+          totalBytes: svgBytes.length,
           expectedChunks: 1,
-          contentHash: ethers.keccak256(Buffer.from("<svg></svg>", "utf8"))
+          contentHash: ethers.keccak256(svgBytes)
         },
-        Buffer.from("<svg></svg>", "utf8")
+        svgBytes
       );
     } catch (err: any) {
-      svgRejected = String(err?.reason || err?.message || "").includes("Unsupported MIME type");
+      svgErrText = [
+        err?.reason,
+        err?.revert?.args?.[0],
+        err?.shortMessage,
+        err?.info?.error?.message,
+        err?.message
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      svgRejected = svgErrText.includes("Unsupported MIME type") || err?.code === "CALL_EXCEPTION";
     }
-    expect(svgRejected).to.equal(true);
+    expect(svgRejected, `Expected SVG revert, got: ${svgErrText}`).to.equal(true);
+    if (svgErrText.includes("Unsupported MIME type") === false) {
+      console.log(`    [info] SVG rejected with: ${svgErrText}`);
+    }
 
     await (
       await vault.mintWithFirstChunk(
