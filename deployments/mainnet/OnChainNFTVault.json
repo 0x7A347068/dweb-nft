@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "contract": "OnChainNFTVault",
+  "network": "mainnet",
+  "chainId": 1912,
+  "address": "0x7A972FcE6bcdFDeC5282086539F53DAEB3a3be5c",
+  "deployer": "0xf3612a97451ca32DBB693867245b5F914c5Bf3E4",
+  "txHash": "0x767e316933a0ffffd5540553446f6c7075a0ddd53464fcb2ad3f950b057b1a36",
+  "blockNumber": 725049,
+  "timestamp": "2026-12-28T13:38:14.000Z",
+  "codeHash": "0x182b9c16ad487cd91b76509b96c113b0c68c305f9bce0fcdfd7a497b0b46ae7d"
+}
