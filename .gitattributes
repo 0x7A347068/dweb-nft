@@ -1,3 +1,11 @@
-# Tandai file vendor minified & artifact hasil deploy agar statistik bahasa GitHub akurat
+# Tandai file vendor minified, lockfile & artifact hasil deploy agar statistik bahasa GitHub akurat
 frontend/vendor/* linguist-vendored
 deployments/** linguist-generated
+package-lock.json linguist-generated
+docs/screenshots/* linguist-generated
+
+# Pastikan bahasa utama proyek selalu terdeteksi oleh GitHub Linguist
+contracts/*.sol linguist-detectable=true
+frontend/*.js linguist-detectable=true
+frontend/*.html linguist-detectable=true
+frontend/*.css linguist-detectable=true

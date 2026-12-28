@@ -11,7 +11,7 @@
     "check:frontend": "node --check frontend/app.js"
   },
   "dependencies": {
-    "ethers": "^6.18.0"
+    "ethers": "6.18.0"
   },
   "devDependencies": {
     "@types/chai": "^5.2.3",
