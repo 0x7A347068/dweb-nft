@@ -6,7 +6,9 @@
     "compile": "cmu compile",
     "test": "cmu test",
     "audit": "cmu audit",
-    "deploy:mainnet": "cmu deploy -n mainnet -y"
+    "deploy:mainnet": "cmu deploy -n mainnet -y",
+    "sync:vendor": "node scripts/sync-vendor.mjs",
+    "check:frontend": "node --check frontend/app.js"
   },
   "dependencies": {
     "ethers": "^6.18.0"

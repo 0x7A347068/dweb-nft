@@ -3,6 +3,7 @@ artifacts/
 coverage/
 dist/
 deployments/local/
+frontend/config.json
 .env
 .env.*
 !.env.example

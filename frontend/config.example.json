@@ -1,0 +1,16 @@
+{
+  "appName": "CointMU NFT Vault",
+  "networkName": "CointMU Mainnet",
+  "chainId": 1912,
+  "symbol": "CMU",
+  "rpcProxyPath": "/rpc",
+  "directRpcUrl": "",
+  "chunkSizeBytes": 16384,
+  "maxChunksPerToken": 512,
+  "maxTokenUriInlineBytes": 65536,
+  "contractAddress": "0x0000000000000000000000000000000000000000",
+  "deployer": "",
+  "txHash": "",
+  "blockNumber": null,
+  "deployedAt": ""
+}
