@@ -1,0 +1,16 @@
+node_modules
+artifacts/
+coverage/
+dist/
+deployments/local/
+.env
+.env.*
+!.env.example
+.cmu-session*
+.cmu-networks.json
+.cmu-wallets.json
+*.key
+nodekey*
+cmu.txt
+*.log
+npm-debug.log*
