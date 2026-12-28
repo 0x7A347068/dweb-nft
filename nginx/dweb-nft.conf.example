@@ -1,29 +1,70 @@
-# CointMU dWeb NFT Vault (Port 8001) + Same-Origin /rpc Proxy
-# Copy to /etc/nginx/sites-available/dweb-nft and replace placeholders before enabling.
+# CointMU dWeb NFT Vault — Reverse Proxy Nginx + Same-Origin /rpc Proxy
+#
+# 1. Pasang limit_req_zone di konteks `http {}` (mis. /etc/nginx/conf.d/dweb-nft-ratelimit.conf):
+#
+#      limit_req_zone $binary_remote_addr zone=dweb_nft_rpc:10m rate=20r/s;
+#
+# 2. Salin file ini ke /etc/nginx/sites-available/dweb-nft, ganti seluruh placeholder,
+#    aktifkan dengan symlink ke /etc/nginx/sites-enabled/, lalu jalankan:
+#      sudo nginx -t && sudo systemctl reload nginx
+#
+# 3. Sangat disarankan bind Geth RPC hanya ke 127.0.0.1:8585 dan aktifkan blok HTTPS
+#    (mkcert untuk LAN privat atau Let's Encrypt / Cloudflare Tunnel untuk domain publik).
+
+# --- Contoh Redirect HTTP -> HTTPS (aktifkan saat TLS sudah siap) ---
+# server {
+#     listen 80;
+#     server_name vault.example.local;
+#     return 301 https://$host$request_uri;
+# }
+
 server {
     listen 8001;
-    server_name _;
+    # Untuk HTTPS produksi, ganti baris listen di atas dengan:
+    # listen 443 ssl http2;
+    # ssl_certificate     /etc/nginx/ssl/dweb-nft.crt;
+    # ssl_certificate_key /etc/nginx/ssl/dweb-nft.key;
+    # ssl_protocols       TLSv1.2 TLSv1.3;
+    # ssl_prefer_server_ciphers on;
+
+    server_name <SERVER_NAME_OR_DOMAIN>;
 
     root /path/to/dweb-nft/frontend;
     index index.html;
     client_max_body_size 4m;
 
+    # Security Headers (CSP ketat tanpa script inline / CDN eksternal)
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'" always;
 
+    # Nginx tidak mewarisi add_header server-level jika location punya add_header sendiri
     location = /config.json {
         add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'" always;
         try_files $uri =404;
     }
 
     location /rpc {
-        allow 10.0.0.0/8;
+        # Batasi akses hanya ke jaringan lokal / reverse proxy internal
         allow 127.0.0.1;
+        allow 10.0.0.0/8;
         deny all;
 
+        # Rate limiting (butuh limit_req_zone di konteks http {})
+        limit_req zone=dweb_nft_rpc burst=40 nodelay;
+        limit_req_status 429;
+
+        # Ganti dengan origin frontend yang tepat (JANGAN pakai wildcard '*')
+        set $allowed_origin "https://<SERVER_NAME_OR_DOMAIN>";
+
         if ($request_method = 'OPTIONS') {
-            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Origin' $allowed_origin always;
+            add_header 'Vary' 'Origin' always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             add_header 'Access-Control-Max-Age' 86400 always;
@@ -32,11 +73,14 @@ server {
         }
 
         proxy_hide_header Access-Control-Allow-Origin;
-        add_header 'Access-Control-Allow-Origin' '*' always;
+        add_header 'Access-Control-Allow-Origin' $allowed_origin always;
+        add_header 'Vary' 'Origin' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
+        add_header X-Content-Type-Options "nosniff" always;
 
-        proxy_pass http://<UPSTREAM_RPC_URL>/;
+        # Bind node Geth ke 127.0.0.1:8585 agar tidak terbuka langsung di LAN
+        proxy_pass http://127.0.0.1:8585/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

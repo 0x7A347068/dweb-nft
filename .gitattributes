@@ -1,0 +1,3 @@
+# Tandai file vendor minified & artifact hasil deploy agar statistik bahasa GitHub akurat
+frontend/vendor/* linguist-vendored
+deployments/** linguist-generated

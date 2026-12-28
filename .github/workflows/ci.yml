@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install CointMU CLI
+        run: npm install -g cointmu-cli
+
+      - name: Compile contracts (evmVersion paris, viaIR)
+        run: npm run compile
+
+      - name: Verify bytecode size and no PUSH0 opcode
+        run: |
+          node -e '
+            const fs = require("fs");
+            const art = JSON.parse(fs.readFileSync("artifacts/OnChainNFTVault.json", "utf8"));
+            const deployed = (art.deployedBytecode || art.evm?.deployedBytecode?.object || "").replace(/^0x/, "");
+            const size = deployed.length / 2;
+            console.log("Deployed bytecode size:", size, "bytes (EIP-170 max: 24576)");
+            if (size === 0 || size > 24576) process.exit(1);
+            const buf = Buffer.from(deployed, "hex");
+            let push0 = 0;
+            for (let i = 0; i < buf.length; i++) {
+              const op = buf[i];
+              if (op === 0x5f) push0++;
+              else if (op >= 0x60 && op <= 0x7f) i += (op - 0x5f);
+            }
+            console.log("PUSH0 opcode count:", push0);
+            if (push0 > 0) process.exit(1);
+          '
+
+      - name: Run smart contract tests (DevNet EDR)
+        run: npm test -- -y
+
+      - name: Run Solhint static checks
+        run: npx --yes solhint "contracts/**/*.sol"
+
+      - name: Check frontend JavaScript syntax
+        run: npm run check:frontend
