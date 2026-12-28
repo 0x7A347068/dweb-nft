@@ -143,7 +143,7 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
 
     const gas60 = await vault.tokenURI.estimateGas(1);
     console.log(`    [bench] tokenURI(60KB PNG) gas = ${gas60.toString()}`);
-    expect(gas60).to.be.lessThan(30000000n);
+    expect(Number(gas60)).to.be.lessThan(30000000);
 
     const uri60: string = await vault.tokenURI(1);
     expect(uri60.startsWith("data:application/json;utf8,")).to.equal(true);
@@ -181,7 +181,7 @@ describe("OnChainNFTVault (SSTORE2 Chunked ERC-721)", function () {
 
     const gas70 = await vault.tokenURI.estimateGas(2);
     console.log(`    [bench] tokenURI(70KB placeholder) gas = ${gas70.toString()}`);
-    expect(gas70).to.be.lessThan(2000000n);
+    expect(Number(gas70)).to.be.lessThan(2000000);
 
     const uri70: string = await vault.tokenURI(2);
     const parsed70 = JSON.parse(uri70.slice("data:application/json;utf8,".length));
