@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CointMU NFT Vault — 100% On-Chain Image Storage</title>
-  <link rel="stylesheet" href="./styles.css?v=1" />
+  <link rel="stylesheet" href="./styles.css?v=2" />
 </head>
 <body>
   <div class="app-shell">
@@ -142,11 +142,11 @@
           </div>
 
           <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Pilih atau tarik gambar ke sini">
-            <input id="file-input" type="file" accept="image/*" hidden />
+            <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden />
             <div class="dropzone-empty" id="dropzone-empty">
               <div class="drop-icon">+</div>
               <strong>Tarik gambar ke sini atau klik untuk memilih</strong>
-              <span class="muted-sm">Mendukung PNG, JPG, JPEG, WebP, GIF, SVG, AVIF — hingga 8 MB (512 chunk × 16 KB)</span>
+              <span class="muted-sm">Hanya format raster aman: PNG, JPG, WebP, GIF, AVIF (SVG diblokir demi keamanan XSS) — maks. 8 MB (512 chunk × 16 KB)</span>
             </div>
             <div class="dropzone-preview" id="dropzone-preview" hidden>
               <img id="preview-img" alt="Preview gambar" />
@@ -212,8 +212,12 @@
             </div>
 
             <div class="warning-inline" id="inline-uri-note" hidden>
-              Gambar &gt; 200 KB tetap disimpan <strong>100% on-chain</strong> dalam bentuk chunk SSTORE2 dan tampil penuh di Galeri ini.
-              Metadata <code>tokenURI()</code> ERC-721 mencatat daftar chunk, ukuran, &amp; hash <code>keccak256</code> (inline Base64 diaktifkan otomatis untuk file ≤ 200 KB).
+              Gambar &gt; <span id="inline-cap-label">64 KB</span> tetap disimpan <strong>100% on-chain</strong> dalam bentuk chunk SSTORE2 dan tampil penuh di Galeri ini.
+              Metadata <code>tokenURI()</code> ERC-721 (v1.1) menampilkan placeholder SVG ringkas beserta jumlah chunk, ukuran, &amp; hash <code>keccak256</code> (inline Base64 diaktifkan untuk file ≤ <span id="inline-cap-label-2">64 KB</span>).
+            </div>
+
+            <div class="warning-inline warning-amber" id="ext-chunk-warning" hidden>
+              <strong>Perhatian Ekstensi Browser:</strong> Gambar ini memerlukan <strong id="ext-chunk-count">0</strong> transaksi terpisah. Pada ekstensi browser (MetaMask / CointMU Extension), Anda perlu menyetujui satu pop-up per chunk. Pertimbangkan aktifkan kompresi WebP atau gunakan Wallet Lokal untuk upload multi-chunk besar.
             </div>
 
             <button class="btn btn-white btn-lg" id="btn-start-mint" type="submit" disabled>
@@ -344,39 +348,47 @@
         </div>
 
         <div id="wtab-local" class="wtab-panel">
+          <div class="warning-inline warning-amber" id="http-tls-warning" hidden>
+            <strong>Peringatan Keamanan (HTTP tanpa TLS):</strong> Halaman ini diakses melalui <code>http://</code> biasa. Jangan masukkan private key atau mnemonic utama pada jaringan LAN/publik yang tidak tepercaya. Aktifkan <strong>HTTPS</strong> di Nginx (mis. <code>mkcert</code> / Let's Encrypt) untuk melindungi kredensial dari serangan MITM.
+          </div>
+
+          <div class="warning-inline" id="legacy-wallet-notice" hidden>
+            Format enkripsi wallet lama (v1) tidak lagi didukung. Silakan impor ulang wallet Anda sekali untuk migrasi ke standar <strong>Web3 Keystore v3</strong> (<code>ethers.Wallet.encrypt</code>), atau biarkan mode Session-Only aktif.
+          </div>
+
           <form id="form-local-unlock" class="wallet-box" hidden>
             <div class="saved-wallet-info">
-              <span class="field-label">Wallet tersimpan di browser ini:</span>
+              <span class="field-label">Wallet tersimpan (Web3 Keystore v3) di browser ini:</span>
               <code id="saved-local-addr">0x...</code>
             </div>
             <label class="field-label" for="local-unlock-pass">Masukkan Password Wallet</label>
-            <input id="local-unlock-pass" class="input" type="password" placeholder="Password untuk membuka wallet" autocomplete="current-password" required />
+            <input id="local-unlock-pass" class="input" type="password" placeholder="Password untuk membuka keystore" autocomplete="current-password" required />
             <div class="modal-foot spread">
               <button class="btn btn-sm btn-danger-ghost" id="btn-forget-local" type="button">Hapus Wallet Tersimpan</button>
-              <button class="btn btn-white" type="submit">Buka &amp; Hubungkan</button>
+              <button class="btn btn-white" id="btn-local-unlock-submit" type="submit">Buka &amp; Hubungkan</button>
             </div>
           </form>
 
           <form id="form-local-import" class="wallet-box">
             <p class="helper-note">
-              Langsung tanda tangani transaksi upload &amp; mint di browser tanpa ekstensi. Kunci <strong>hanya diproses secara lokal</strong> dan tidak pernah dikirim ke server.
+              Langsung tanda tangani transaksi upload &amp; mint di browser tanpa ekstensi. Default mode adalah <strong>Session-Only</strong> (hanya di memori JS, hilang saat tab ditutup). Kunci tidak pernah dikirim ke server.
             </p>
             <label class="field-label" for="local-secret-input">Private Key (0x...) atau 12 Kata Mnemonic</label>
             <textarea id="local-secret-input" class="input" rows="2" placeholder="Tempel Private Key (0x...) atau 12 kata rahasia wallet Anda" autocomplete="off" required></textarea>
 
             <label class="checkbox-row">
-              <input id="local-remember-check" type="checkbox" checked />
-              <span>Simpan terenkripsi di browser ini (besok cukup masukkan password)</span>
+              <input id="local-remember-check" type="checkbox" />
+              <span>Simpan sebagai Web3 Keystore v3 (<code>ethers.Wallet.encrypt</code>) di browser ini</span>
             </label>
 
-            <div id="local-pass-wrap">
-              <label class="field-label" for="local-set-pass">Buat Password Kunci Browser (min. 6 karakter)</label>
-              <input id="local-set-pass" class="input" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password" />
+            <div id="local-pass-wrap" hidden>
+              <label class="field-label" for="local-set-pass">Buat Password Keystore (min. 8 karakter)</label>
+              <input id="local-set-pass" class="input" type="password" placeholder="Minimal 8 karakter" autocomplete="new-password" />
             </div>
 
             <div class="modal-foot">
               <button class="btn btn-ghost modal-close" type="button">Batal</button>
-              <button class="btn btn-white" type="submit">Hubungkan Wallet Lokal</button>
+              <button class="btn btn-white" id="btn-local-import-submit" type="submit">Hubungkan Wallet Lokal</button>
             </div>
           </form>
         </div>
@@ -386,7 +398,7 @@
           <button class="btn btn-white" id="btn-connect-ext" type="button">Hubungkan CointMU Extension / MetaMask</button>
           <div class="guide-list">
             <div><span>Network Name</span><code>CointMU Mainnet</code></div>
-            <div><span>RPC URL</span><code id="guide-rpc">http://<IP-SERVER-LAN>:8585</code></div>
+            <div><span>RPC URL</span><code id="guide-rpc">—</code></div>
             <div><span>Chain ID</span><code>1912 (0x778)</code></div>
             <div><span>Currency Symbol</span><code>CMU</code></div>
           </div>
@@ -404,6 +416,6 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script src="./vendor/ethers.umd.min.js"></script>
-  <script src="./app.js?v=1"></script>
+  <script src="./app.js?v=2"></script>
 </body>
 </html>

@@ -22,6 +22,14 @@ const ABI = [
 ];
 
 const LOCAL_WALLET_STORAGE_KEY = "cointmu_nft_local_wallet_v1";
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif"
+]);
+// Includes legacy image/svg+xml only for displaying/downloading v1.0 tokens already minted on-chain.
 const MIME_TO_EXT = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -66,81 +74,6 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
-
-/* =========================================================
-   Pure-JS Authenticated Encryption (HTTP & HTTPS Safe)
-   PBKDF2-SHA256 (100k) -> encKey + macKey -> SHA256-CTR + HMAC-SHA256
-   ========================================================= */
-function concatBytes(a, b) {
-  const out = new Uint8Array(a.length + b.length);
-  out.set(a, 0);
-  out.set(b, a.length);
-  return out;
-}
-
-function deriveKeys(passphrase, saltBytes) {
-  const passBytes = ethers.toUtf8Bytes(passphrase);
-  const masterHex = ethers.pbkdf2(passBytes, saltBytes, 100000, 64, "sha256");
-  const master = ethers.getBytes(masterHex);
-  return { encKey: master.slice(0, 32), macKey: master.slice(32, 64) };
-}
-
-function xorKeystream(dataBytes, encKey, nonceBytes) {
-  const out = new Uint8Array(dataBytes.length);
-  let offset = 0;
-  let counter = 0;
-  while (offset < dataBytes.length) {
-    const ctrBytes = new Uint8Array([
-      (counter >>> 24) & 0xff,
-      (counter >>> 16) & 0xff,
-      (counter >>> 8) & 0xff,
-      counter & 0xff
-    ]);
-    const block = ethers.getBytes(ethers.sha256(concatBytes(concatBytes(encKey, nonceBytes), ctrBytes)));
-    const chunkLen = Math.min(32, dataBytes.length - offset);
-    for (let i = 0; i < chunkLen; i++) out[offset + i] = dataBytes[offset + i] ^ block[i];
-    offset += chunkLen;
-    counter += 1;
-  }
-  return out;
-}
-
-function encryptText(plainText, passphrase) {
-  if (!plainText) return "";
-  const salt = ethers.randomBytes(16);
-  const nonce = ethers.randomBytes(16);
-  const { encKey, macKey } = deriveKeys(passphrase, salt);
-  const cipherBytes = xorKeystream(ethers.toUtf8Bytes(plainText), encKey, nonce);
-  const macHex = ethers.computeHmac("sha256", macKey, concatBytes(concatBytes(salt, nonce), cipherBytes)).slice(2);
-  return [
-    "enc", "v1",
-    ethers.hexlify(salt).slice(2),
-    ethers.hexlify(nonce).slice(2),
-    ethers.hexlify(cipherBytes).slice(2),
-    macHex
-  ].join(":");
-}
-
-function decryptText(payload, passphrase) {
-  if (!payload || !payload.startsWith("enc:v1:") || !passphrase) return null;
-  const parts = payload.split(":");
-  if (parts.length !== 6) return null;
-  try {
-    const salt = ethers.getBytes("0x" + parts[2]);
-    const nonce = ethers.getBytes("0x" + parts[3]);
-    const cipherBytes = ethers.getBytes("0x" + parts[4]);
-    const expectedMac = parts[5].toLowerCase();
-    const { encKey, macKey } = deriveKeys(passphrase, salt);
-    const actualMac = ethers.computeHmac("sha256", macKey, concatBytes(concatBytes(salt, nonce), cipherBytes)).slice(2).toLowerCase();
-    if (actualMac.length !== expectedMac.length) return null;
-    let diff = 0;
-    for (let i = 0; i < actualMac.length; i++) diff |= actualMac.charCodeAt(i) ^ expectedMac.charCodeAt(i);
-    if (diff !== 0) return null;
-    return ethers.toUtf8String(xorKeystream(cipherBytes, encKey, nonce));
-  } catch {
-    return null;
-  }
-}
 
 /* =========================================================
    Formatting & UI Helpers
@@ -296,7 +229,7 @@ async function syncFromChain() {
     console.error(err);
     $("net-dot").className = "status-dot offline";
     $("net-label").textContent = "RPC Offline";
-    showNotice("Gagal membaca CointMU melalui proxy /rpc. Pastikan terhubung ke jaringan node CointMU.");
+    showNotice("Gagal membaca node CointMU melalui proxy /rpc. Pastikan Anda terhubung ke jaringan node dan reverse proxy aktif.");
   }
 }
 
@@ -637,31 +570,66 @@ async function openDetailModal(token) {
   }
 }
 
+function formatTokenUriForDisplay(rawJsonStr) {
+  const parsed = JSON.parse(rawJsonStr);
+  if (parsed.image && parsed.image.length > 180) {
+    parsed.image = `${parsed.image.slice(0, 120)}... [${parsed.image.length} chars]`;
+  }
+  return JSON.stringify(parsed, null, 2);
+}
+
+function buildFallbackMetadata(token) {
+  return {
+    name: token.name,
+    description: token.description,
+    attributes: [
+      { trait_type: "Collection", value: token.collection },
+      { trait_type: "MIME", value: token.mimeType },
+      { trait_type: "Bytes", value: token.totalBytes },
+      { trait_type: "Chunks", value: token.uploadedChunks },
+      { trait_type: "Finalized", value: String(token.finalized) },
+      { trait_type: "Storage", value: "SSTORE2-chunked-on-chain" },
+      { trait_type: "ContentHash", value: token.contentHash }
+    ],
+    storage: "SSTORE2-chunked-on-chain",
+    chunkCount: token.uploadedChunks,
+    totalBytes: token.totalBytes,
+    contentHash: token.contentHash,
+    _reconstructedBy: "dweb-nft client fallback (legacy v1.0 tokenURI() exceeded node gas cap)"
+  };
+}
+
 async function openTokenUriModal() {
   const token = state.activeDetailToken;
   if (!token) return;
+  $("tokenuri-note").textContent = "Dibaca langsung dari smart contract CointMU.";
   $("tokenuri-json").textContent = "Membaca tokenURI() dari smart contract...";
   $("tokenuri-raw").value = "";
   openModal("modal-tokenuri");
   try {
     const uri = await state.readContract.tokenURI(token.tokenId);
     $("tokenuri-raw").value = uri;
-    if (uri.startsWith("data:application/json;base64,")) {
+    if (uri.startsWith("data:application/json;utf8,")) {
+      const jsonStr = uri.slice("data:application/json;utf8,".length);
+      $("tokenuri-note").textContent = "Dibaca langsung dari smart contract CointMU (UTF-8 JSON data URI).";
+      $("tokenuri-json").textContent = formatTokenUriForDisplay(jsonStr);
+    } else if (uri.startsWith("data:application/json;base64,")) {
       const b64 = uri.slice("data:application/json;base64,".length);
       const binStr = atob(b64);
       const bytes = Uint8Array.from(binStr, (c) => c.charCodeAt(0));
       const jsonStr = new TextDecoder().decode(bytes);
-      const parsed = JSON.parse(jsonStr);
-      // Truncate huge inline image string only for readable preview box
-      if (parsed.image && parsed.image.length > 180) {
-        parsed.image = `${parsed.image.slice(0, 120)}... [${parsed.image.length} chars]`;
-      }
-      $("tokenuri-json").textContent = JSON.stringify(parsed, null, 2);
+      $("tokenuri-note").textContent = "Dibaca langsung dari smart contract CointMU (Base64 encoded JSON).";
+      $("tokenuri-json").textContent = formatTokenUriForDisplay(jsonStr);
     } else {
       $("tokenuri-json").textContent = uri;
     }
   } catch (err) {
-    $("tokenuri-json").textContent = `Gagal membaca tokenURI: ${parseError(err)}`;
+    const fallback = buildFallbackMetadata(token);
+    const fallbackJson = JSON.stringify(fallback, null, 2);
+    $("tokenuri-note").textContent =
+      `Panggilan tokenURI() kontrak gagal (${parseError(err)}). Pada kontrak v1.0 untuk gambar besar, encoding Base64 ganda dapat melampaui batas rpc.gascap node; di bawah ini adalah metadata hasil rekonstruksi client dari getTokenMeta().`;
+    $("tokenuri-json").textContent = fallbackJson;
+    $("tokenuri-raw").value = `data:application/json;utf8,${JSON.stringify(fallback)}`;
   }
 }
 
@@ -743,7 +711,7 @@ async function compressToWebp(file, quality) {
 async function prepareSelectedFile() {
   if (!state.rawFile || !state.rawFileBytes) return;
 
-  const compress = !state.resumeToken && $("toggle-compress-webp").checked && state.rawFile.type !== "image/svg+xml";
+  const compress = !state.resumeToken && $("toggle-compress-webp").checked;
   $("webp-controls").hidden = !compress;
   $("lossless-badge").textContent = compress ? "WebP Terkompresi" : "100% Lossless";
   $("lossless-badge").className = compress ? "chip chip-amber" : "chip chip-white";
@@ -804,6 +772,7 @@ function updateFileCostSpecs() {
   if (!prep) {
     $("file-specs").hidden = true;
     $("inline-uri-note").hidden = true;
+    $("ext-chunk-warning").hidden = true;
     $("btn-start-mint").disabled = true;
     $("btn-start-mint").textContent = "Pilih Gambar Terlebih Dahulu";
     return;
@@ -826,8 +795,15 @@ function updateFileCostSpecs() {
   $("spec-gas").textContent = `~${Number(estGas).toLocaleString("id-ID")} gas`;
   $("spec-cost").textContent = `~${Number(ethers.formatEther(estWei)).toFixed(6)} CMU`;
 
-  const inlineCap = Number(state.config?.maxTokenUriInlineBytes || 204800);
+  const inlineCap = Number(state.config?.maxTokenUriInlineBytes || 65536);
+  const capLabel = formatBytes(inlineCap).replace(/\.0\s/, " ");
+  $("inline-cap-label").textContent = capLabel;
+  $("inline-cap-label-2").textContent = capLabel;
   $("inline-uri-note").hidden = prep.bytes.length <= inlineCap;
+
+  const showExtWarn = Boolean(state.injectedProvider) && remainingChunks > 10;
+  $("ext-chunk-warning").hidden = !showExtWarn;
+  if (showExtWarn) $("ext-chunk-count").textContent = String(remainingChunks);
 
   const maxChunks = Number(state.config?.maxChunksPerToken || 512);
   const btn = $("btn-start-mint");
@@ -860,8 +836,13 @@ function updateFileCostSpecs() {
 
 async function handleFilePicked(file) {
   if (!file) return;
-  if (!file.type.startsWith("image/") && !/\.svg$/i.test(file.name)) {
-    showToast("Format Tidak Didukung", "Pilih file gambar (PNG, JPG, WebP, GIF, SVG, dll.).", "warn");
+  if (!ALLOWED_UPLOAD_MIMES.has(file.type)) {
+    showToast(
+      "Format Tidak Didukung",
+      "Hanya gambar raster aman yang diizinkan (PNG, JPG, WebP, GIF, AVIF). SVG diblokir demi mencegah Stored XSS.",
+      "warn",
+      6000
+    );
     return;
   }
   state.rawFile = file;
@@ -1042,6 +1023,17 @@ function switchWalletTab(tab) {
   $("wtab-ext").hidden = tab !== "ext";
 }
 
+function isInsecureRemoteHttp() {
+  const host = window.location.hostname;
+  return (
+    window.location.protocol === "http:" &&
+    host !== "localhost" &&
+    host !== "127.0.0.1" &&
+    host !== "::1" &&
+    host !== "[::1]"
+  );
+}
+
 function openWalletModal(preferredTab = null) {
   const picked = pickWalletProvider();
   const saved = getSavedLocalWallet();
@@ -1049,19 +1041,25 @@ function openWalletModal(preferredTab = null) {
     ? `Terdeteksi ekstensi: ${picked.name}. Klik tombol di bawah untuk menghubungkan.`
     : "Belum ada ekstensi CointMU Wallet / MetaMask terdeteksi. Gunakan tab Wallet Lokal (tanpa ekstensi).";
 
-  if (saved?.address && saved?.encryptedSecret) {
+  $("http-tls-warning").hidden = !isInsecureRemoteHttp();
+
+  if (saved?.address && saved?.keystoreJson) {
+    $("legacy-wallet-notice").hidden = true;
     $("form-local-unlock").hidden = false;
     $("form-local-import").hidden = true;
     $("saved-local-addr").textContent = saved.address;
     $("local-unlock-pass").value = "";
   } else {
+    $("legacy-wallet-notice").hidden = !(saved?.encryptedSecret && !saved?.keystoreJson);
     $("form-local-unlock").hidden = true;
     $("form-local-import").hidden = false;
     $("local-secret-input").value = "";
     $("local-set-pass").value = "";
+    $("local-remember-check").checked = false;
+    $("local-pass-wrap").hidden = true;
   }
 
-  switchWalletTab(preferredTab || (picked && !saved ? "ext" : "local"));
+  switchWalletTab(preferredTab || (picked && !saved?.keystoreJson ? "ext" : "local"));
   openModal("modal-wallet");
 }
 
@@ -1245,17 +1243,22 @@ function bindEvents() {
   });
   $("form-local-import").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const btn = $("btn-local-import-submit");
+    const origText = btn.textContent;
     try {
       const wallet = buildWalletFromSecret($("local-secret-input").value);
       if ($("local-remember-check").checked) {
         const pass = $("local-set-pass").value;
-        if (pass.length < 6) {
-          showToast("Password terlalu pendek", "Minimal 6 karakter.", "warn");
+        if (pass.length < 8) {
+          showToast("Password terlalu pendek", "Minimal 8 karakter untuk Web3 Keystore v3.", "warn");
           return;
         }
+        btn.disabled = true;
+        btn.textContent = "Mengenkripsi Keystore...";
+        const keystoreJson = await wallet.encrypt(pass);
         localStorage.setItem(
           LOCAL_WALLET_STORAGE_KEY,
-          JSON.stringify({ address: ethers.getAddress(wallet.address), encryptedSecret: encryptText(wallet.privateKey, pass) })
+          JSON.stringify({ address: ethers.getAddress(wallet.address), version: 2, keystoreJson })
         );
       }
       $("local-secret-input").value = "";
@@ -1263,21 +1266,32 @@ function bindEvents() {
       await activateLocalWallet(wallet);
     } catch (err) {
       showToast("Gagal Impor Wallet", parseError(err), "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
     }
   });
   $("form-local-unlock").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const btn = $("btn-local-unlock-submit");
+    const origText = btn.textContent;
     try {
       const saved = getSavedLocalWallet();
-      const pk = decryptText(saved?.encryptedSecret, $("local-unlock-pass").value);
-      if (!pk) {
-        showToast("Password Salah", "Password tidak cocok untuk wallet tersimpan.", "error");
+      if (!saved?.keystoreJson) {
+        showToast("Format Lama", "Impor ulang wallet Anda untuk migrasi ke Web3 Keystore v3.", "warn");
+        openWalletModal("local");
         return;
       }
+      btn.disabled = true;
+      btn.textContent = "Membuka Keystore...";
+      const unlocked = await ethers.Wallet.fromEncryptedJson(saved.keystoreJson, $("local-unlock-pass").value);
       $("local-unlock-pass").value = "";
-      await activateLocalWallet(buildWalletFromSecret(pk));
+      await activateLocalWallet(unlocked.connect(state.readProvider));
     } catch (err) {
-      showToast("Gagal Membuka Wallet", parseError(err), "error");
+      showToast("Password Salah / Keystore Gagal", "Password tidak cocok untuk wallet tersimpan.", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
     }
   });
   $("btn-forget-local").addEventListener("click", () => {
